@@ -1,0 +1,54 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "linear"
+name = "Linear"
+version = "0.1.0"
+contract = "1.23"
+description = "Your Linear tasks as a list or a board, grouped by project."
+entry = "init.ts"
+
+# network: the Linear API. secrets: the API key, in the system's keyring. server-write: starting sessions for tasks.
+capabilities = ["network", "secrets", "server-write"]
+
+# Who the saved API key belongs to. Never the key itself.
+[[stores]]
+name = "connection"
+
+# OpenCode project to Linear project.
+[[stores]]
+name = "links"
+
+[[stores]]
+name = "hidden-teams"
+
+[[stores]]
+name = "pinned"
+
+[[stores]]
+name = "collapsed"
+
+[[stores]]
+name = "sort"
+
+[[stores]]
+name = "view"
+
+[[stores]]
+name = "only-mine"
+
+[[stores]]
+name = "show-done"
+
+# The last activity score of each OpenCode project, so the first draw is already in order.
+[[stores]]
+name = "activity"
+
+# Task to the session that works on it.
+[[stores]]
+name = "sessions"
+
+[[stores]]
+name = "favorite-models"
+
+# The models tasks went to last, with their efforts.
+[[stores]]
+name = "used-models"

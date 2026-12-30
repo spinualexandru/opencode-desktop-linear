@@ -1,0 +1,29 @@
+{
+  "name": "opencode-desktop-linear",
+  "version": "0.1.0",
+  "description": "Your Linear tasks inside OpenCode Desktop, as a list or a board, grouped by project.",
+  "author": "Alex Spinu",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-desktop",
+    "linear"
+  ],
+  "exports": {
+    "./gui-experimental": "./gui/plugin.toml"
+  },
+  "files": [
+    "gui"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc -p gui",
+    "prepublishOnly": "tsc -p gui && bun test"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "^2.7.0",
+    "typescript": "^7.1.2"
+  }
+}
