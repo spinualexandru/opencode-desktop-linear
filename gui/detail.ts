@@ -117,7 +117,7 @@ export function createDetail(ctx: WindowContext, { workspace, fields, work }: De
 
   const save = async () => {
     const draft = current
-    if (!draft || draft.isSaving || !isDirty(draft)) return
+    if (!draft || draft.isSaving || workspace.isDeleting(draft.id) || !isDirty(draft)) return
     const newTitle = draft.title.replace(/\s*\n\s*/g, " ").trim()
     if (!newTitle) return
     draft.isSaving = true
@@ -164,6 +164,22 @@ export function createDetail(ctx: WindowContext, { workspace, fields, work }: De
       ctx.GetService("Toast").Error(I18n.T("toast.failed", { task: "" }), messageOf(error))
     } finally {
       draft.isSaving = false
+      changed.Fire()
+    }
+  }
+
+  const remove = async (issue: Issue) => {
+    const confirmed = await Dialog.ConfirmAsync({
+      title: I18n.T("detail.delete.title", { task: issue.identifier }),
+      body: I18n.T("detail.delete.body", { title: issue.title }),
+      confirmLabel: I18n.T("detail.delete"),
+      destructive: true,
+    })
+    if (!confirmed || current?.id !== issue.id || current.isSaving) return
+    if (!(await workspace.deleteIssue(issue.id))) return
+    parked.delete(issue.id)
+    if (current?.id === issue.id) {
+      current = null
       changed.Fire()
     }
   }
@@ -231,6 +247,8 @@ export function createDetail(ctx: WindowContext, { workspace, fields, work }: De
     const state = workspace.state(issue.stateId)
     const user = issue.assigneeId ? workspace.user(issue.assigneeId) : undefined
     const project = issue.projectId ? workspace.project(issue.projectId) : undefined
+    const milestone = issue.projectMilestoneId ? workspace.milestone(issue.projectMilestoneId) : undefined
+    const milestoneName = milestone?.name ?? I18n.T(issue.projectMilestoneId ? "value.unknownMilestone" : "value.noMilestone")
     const labels = issue.labelIds.flatMap((id) => workspace.label(id) ?? [])
 
     return ui.col({ w: "full", gap: 2 }, [
@@ -262,6 +280,16 @@ export function createDetail(ctx: WindowContext, { workspace, fields, work }: De
         [projectMark(project), value(project?.name ?? I18n.T("value.noProject"), !project)],
         (anchor) => fields.project(issue, anchor),
       ),
+      ...(issue.projectId
+        ? [
+            field(
+              "milestone",
+              I18n.T("field.milestone"),
+              [value(milestoneName, !milestone)],
+              (anchor) => fields.milestone(issue, anchor),
+            ),
+          ]
+        : []),
       ...(fields.hasEstimates(issue)
         ? [
             field(
@@ -315,6 +343,11 @@ export function createDetail(ctx: WindowContext, { workspace, fields, work }: De
       const draft = current
       const issue = draft && workspace.issue(draft.id)
       if (!draft || !issue) return null
+      if (workspace.isDeleting(issue.id))
+        return ui.row({ w: "full", pad: 16, gap: 8, align: "center" }, [
+          ui.loader({ size: 14 }),
+          ui.text(I18n.T("detail.deleting", { task: issue.identifier })),
+        ])
       const dirty = isDirty(draft)
       const showsEditor = isEditing || isBodyChanged(draft)
 
@@ -322,6 +355,15 @@ export function createDetail(ctx: WindowContext, { workspace, fields, work }: De
         ui.row({ w: "full", h: 40, pl: 16, pr: 8, gap: 2, align: "center" }, [
           ui.text(issue.identifier, { size: 12, color: "text-weak", selectable: true }),
           ui.spacer(),
+          ui.iconButton({
+            key: "detail-delete",
+            icon: "trash",
+            label: I18n.T("detail.delete"),
+            help: I18n.T("detail.delete"),
+            variant: "ghost-muted",
+            disabled: draft.isSaving,
+            onPress: () => void remove(issue),
+          }),
           ui.iconButton({
             key: "detail-open",
             icon: "square-arrow-top-right",

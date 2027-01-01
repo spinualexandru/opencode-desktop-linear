@@ -1,19 +1,17 @@
 import plugin from "@opencode/plugin"
-import ui from "@opencode/ui"
 import type { Viewer } from "./linear"
 import { createModelPicker } from "./model-picker"
+import { createNavigation } from "./navigation"
 import { createOpenCode } from "./opencode"
 import { createPage } from "./page"
 import { createPicker } from "./picker"
 import { createScreen } from "./screen"
 import { createSettings } from "./settings"
+import { createSidebar } from "./sidebar"
 import { createWork } from "./work"
 import { createWorkspace } from "./workspace"
 
 const SETTINGS = "settings"
-// A sidebar row and the space the app leaves between two.
-const ROW_HEIGHT = 28
-const ROW_GAP = 3
 /** How often the open page asks Linear for changes. */
 const REFRESH_SECONDS = 60
 
@@ -29,8 +27,10 @@ export default plugin.defineWindow((ctx) => {
   const workspace = createWorkspace(ctx, {
     connection: Store.Value<Viewer | null>("connection", null),
     hiddenTeams,
+    links,
   })
   const openCode = createOpenCode(ctx, activity)
+  const navigation = createNavigation(ctx, workspace, hiddenTeams)
   const picker = createPicker(ctx)
   const work = createWork(ctx, { workspace, openCode, picker, modelPicker: createModelPicker(ctx), links })
   const isConnected = () => workspace.status().tag === "connected"
@@ -45,10 +45,10 @@ export default plugin.defineWindow((ctx) => {
       { id: "linear-key", title: I18n.T("settings.key"), keywords: "linear api key token connect" },
       { id: "linear-sync", title: I18n.T("settings.sync"), keywords: "linear refresh" },
     ],
-    render: createSettings(ctx, { workspace, openCode, picker, links, hiddenTeams }),
+    render: createSettings(ctx, { workspace, openCode, picker, links, hiddenTeams, navigation }),
   })
 
-  const screen = createScreen(ctx, { workspace, openCode, work, picker, links, activity, openSettings })
+  const screen = createScreen(ctx, { workspace, openCode, work, picker, links, activity, openSettings, navigation })
   const page = createPage(ctx, {
     title: I18n.T("tasks.title"),
     icon: "checklist",
@@ -64,36 +64,7 @@ export default plugin.defineWindow((ctx) => {
   const sidebar = ctx.AddSlot({
     id: "sidebar",
     at: "sidebar.section",
-    render: (view) => {
-      if (!isConnected()) return null
-      const isSelected = page.isOpen()
-      return view.Memo("sidebar", String(isSelected), () =>
-        ui.box({ w: "full", h: ROW_HEIGHT + ROW_GAP }, [
-          page.sidebarRuler(),
-          ui.row(
-            {
-              key: "open-tasks",
-              role: "button",
-              label: I18n.T("tasks.title"),
-              w: "full",
-              h: ROW_HEIGHT,
-              px: 8,
-              gap: 8,
-              align: "center",
-              radius: 6,
-              hover: "surface-hover",
-              selected: isSelected,
-              focusable: true,
-              onPress: view.Handler(page.open),
-            },
-            [
-              ui.icon("checklist", { size: 16, color: isSelected ? "icon-base" : "icon-weak" }),
-              ui.text(I18n.T("tasks.title"), { color: isSelected ? "text-strong" : "text-weak" }),
-            ],
-          ),
-        ]),
-      )
-    },
+    render: createSidebar(ctx, workspace, navigation, page, work),
   })
 
   // With sessions as tabs the app has no sidebar, so there Tasks is in the title bar.

@@ -62,10 +62,39 @@ export interface User {
 export interface Project {
   readonly id: string
   readonly name: string
+  readonly description: string
   readonly color: string
   readonly status: string
   readonly teamIds: readonly string[]
+  /** A replacement team list is safe only when the entire connection was read. */
+  readonly teamsComplete: boolean
 }
+
+export interface NewProject {
+  readonly name: string
+  readonly description?: string
+  readonly teamIds: readonly string[]
+}
+
+export type ProjectPatch = Partial<NewProject>
+
+export interface Milestone {
+  readonly id: string
+  readonly projectId: string
+  readonly name: string
+  readonly description: string | null
+  readonly targetDate: string | null
+  readonly sortOrder: number
+}
+
+export interface NewMilestone {
+  readonly projectId: string
+  readonly name: string
+  readonly description?: string
+  readonly targetDate?: string | null
+}
+
+export type MilestonePatch = Partial<Omit<NewMilestone, "projectId">>
 
 export interface Issue {
   readonly id: string
@@ -82,6 +111,7 @@ export interface Issue {
   readonly stateId: string
   readonly teamId: string
   readonly projectId: string | null
+  readonly projectMilestoneId: string | null
   readonly assigneeId: string | null
   readonly labelIds: readonly string[]
 }
@@ -95,8 +125,17 @@ export interface IssuePatch {
   readonly dueDate?: string | null
   readonly stateId?: string
   readonly projectId?: string | null
+  readonly projectMilestoneId?: string | null
   readonly assigneeId?: string | null
   readonly labelIds?: readonly string[]
+}
+
+export interface NewIssue {
+  readonly teamId: string
+  readonly title: string
+  readonly description?: string
+  readonly projectId?: string
+  readonly projectMilestoneId?: string
 }
 
 export interface Catalog {
@@ -106,6 +145,7 @@ export interface Catalog {
   readonly labels: readonly Label[]
   readonly users: readonly User[]
   readonly projects: readonly Project[]
+  readonly milestones: readonly Milestone[]
 }
 
 export type FailureKind = "auth" | "rate-limit" | "network" | "api"
@@ -121,7 +161,12 @@ export class LinearError extends Error {
 
 const ISSUE_FIELDS = `
   id identifier title url priority estimate dueDate createdAt updatedAt archivedAt trashed labelIds
-  state { id } team { id } project { id } assignee { id }
+  state { id } team { id } project { id trashed } projectMilestone { id } assignee { id }
+`
+const MILESTONE_FIELDS = "id name description targetDate sortOrder project { id }"
+const PROJECT_FIELDS = `
+  id name description color status { type }
+  teams(first: 20) { nodes { id } pageInfo { hasNextPage } }
 `
 
 const page = (name: string, args: string, fields: string) => `
@@ -142,7 +187,26 @@ export const QUERIES = {
   states: page("States", "workflowStates()", "id name type color position team { id }"),
   labels: page("Labels", "issueLabels()", "id name color isGroup groupType team { id } parent { id }"),
   users: page("Users", "users()", "id displayName active isAssignable"),
-  projects: page("Projects", "projects()", "id name color status { type } teams(first: 20) { nodes { id } }"),
+  projects: page("Projects", "projects()", PROJECT_FIELDS),
+  createProject: `
+    mutation CreateProject($input: ProjectCreateInput!) {
+      projectCreate(input: $input) { success project { ${PROJECT_FIELDS} } }
+    }`,
+  updateProject: `
+    mutation UpdateProject($id: String!, $input: ProjectUpdateInput!) {
+      projectUpdate(id: $id, input: $input) { success project { ${PROJECT_FIELDS} } }
+    }`,
+  deleteProject: `mutation DeleteProject($id: String!) { projectDelete(id: $id) { success } }`,
+  milestones: page("Milestones", "projectMilestones()", MILESTONE_FIELDS),
+  createMilestone: `
+    mutation CreateMilestone($input: ProjectMilestoneCreateInput!) {
+      projectMilestoneCreate(input: $input) { success projectMilestone { ${MILESTONE_FIELDS} } }
+    }`,
+  updateMilestone: `
+    mutation UpdateMilestone($id: String!, $input: ProjectMilestoneUpdateInput!) {
+      projectMilestoneUpdate(id: $id, input: $input) { success projectMilestone { ${MILESTONE_FIELDS} } }
+    }`,
+  deleteMilestone: `mutation DeleteMilestone($id: String!) { projectMilestoneDelete(id: $id) { success } }`,
   issues: `
     query Issues($after: String, $filter: IssueFilter, $archived: Boolean) {
       issues(first: ${PAGE_SIZE}, after: $after, filter: $filter, includeArchived: $archived, orderBy: updatedAt) {
@@ -151,6 +215,11 @@ export const QUERIES = {
       }
     }`,
   issue: `query Issue($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} description } }`,
+  create: `
+    mutation Create($input: IssueCreateInput!) {
+      issueCreate(input: $input) { success issue { ${ISSUE_FIELDS} } }
+    }`,
+  delete: `mutation Delete($id: String!) { issueDelete(id: $id) { success } }`,
   update: `
     mutation Update($id: String!, $input: IssueUpdateInput!) {
       issueUpdate(id: $id, input: $input) { success issue { ${ISSUE_FIELDS} description } }
@@ -161,12 +230,13 @@ interface Ref {
   readonly id: string
 }
 
-interface RawIssue extends Omit<Issue, "stateId" | "teamId" | "projectId" | "assigneeId"> {
+interface RawIssue extends Omit<Issue, "stateId" | "teamId" | "projectId" | "projectMilestoneId" | "assigneeId"> {
   readonly archivedAt: string | null
   readonly trashed: boolean | null
   readonly state: Ref
   readonly team: Ref
-  readonly project: Ref | null
+  readonly project: (Ref & { readonly trashed: boolean | null }) | null
+  readonly projectMilestone: Ref | null
   readonly assignee: Ref | null
 }
 
@@ -174,6 +244,27 @@ interface Connection<T> {
   readonly nodes: readonly T[]
   readonly pageInfo: { readonly hasNextPage: boolean; readonly endCursor: string | null }
 }
+
+interface RawProject extends Omit<Project, "status" | "teamIds" | "teamsComplete"> {
+  readonly status: { readonly type: string }
+  readonly teams: { readonly nodes: readonly Ref[]; readonly pageInfo: { readonly hasNextPage: boolean } }
+}
+
+const toProject = (raw: RawProject): Project => ({
+  id: raw.id,
+  name: raw.name,
+  description: raw.description,
+  color: raw.color,
+  status: raw.status.type,
+  teamIds: raw.teams.nodes.map((team) => team.id),
+  teamsComplete: !raw.teams.pageInfo.hasNextPage,
+})
+
+interface RawMilestone extends Omit<Milestone, "projectId"> {
+  readonly project: Ref
+}
+
+const toMilestone = ({ project, ...fields }: RawMilestone): Milestone => ({ ...fields, projectId: project.id })
 
 const toIssue = (raw: RawIssue): Issue => ({
   id: raw.id,
@@ -187,7 +278,8 @@ const toIssue = (raw: RawIssue): Issue => ({
   updatedAt: raw.updatedAt,
   stateId: raw.state.id,
   teamId: raw.team.id,
-  projectId: raw.project?.id ?? null,
+  projectId: raw.project?.trashed ? null : raw.project?.id ?? null,
+  projectMilestoneId: raw.project && !raw.project.trashed ? raw.projectMilestone?.id ?? null : null,
   assigneeId: raw.assignee?.id ?? null,
   labelIds: raw.labelIds,
 })
@@ -251,13 +343,14 @@ export function createLinear(send: Send) {
     viewer,
 
     async catalog(): Promise<Catalog> {
-      const [who, teams, states, labels, users, projects] = await Promise.all([
+      const [who, teams, states, labels, users, projects, milestones] = await Promise.all([
         viewer(),
         pages<any>(QUERIES.teams, "teams"),
         pages<any>(QUERIES.states, "workflowStates"),
         pages<any>(QUERIES.labels, "issueLabels"),
         pages<any>(QUERIES.users, "users"),
-        pages<any>(QUERIES.projects, "projects"),
+        pages<RawProject>(QUERIES.projects, "projects"),
+        pages<RawMilestone>(QUERIES.milestones, "projectMilestones"),
       ])
       return {
         viewer: who,
@@ -283,14 +376,43 @@ export function createLinear(send: Send) {
         users: users.nodes
           .filter((user) => user.active && user.isAssignable)
           .map((user) => ({ id: user.id, name: user.displayName })),
-        projects: projects.nodes.map((project) => ({
-          id: project.id,
-          name: project.name,
-          color: project.color,
-          status: project.status.type,
-          teamIds: project.teams.nodes.map((team: Ref) => team.id),
-        })),
+        projects: projects.nodes.map(toProject),
+        milestones: milestones.nodes.map(toMilestone),
       }
+    },
+
+    async createProject(input: NewProject) {
+      const { projectCreate } = await request(QUERIES.createProject, { input })
+      if (!projectCreate?.success || !projectCreate.project) throw new LinearError("api", "Linear did not create the project.")
+      return toProject(projectCreate.project)
+    },
+
+    async updateProject(id: string, input: ProjectPatch) {
+      const { projectUpdate } = await request(QUERIES.updateProject, { id, input })
+      if (!projectUpdate?.success || !projectUpdate.project) throw new LinearError("api", "Linear did not save the project.")
+      return toProject(projectUpdate.project)
+    },
+
+    async deleteProject(id: string) {
+      const { projectDelete } = await request(QUERIES.deleteProject, { id })
+      if (!projectDelete?.success) throw new LinearError("api", "Linear did not delete the project.")
+    },
+
+    async createMilestone(input: NewMilestone) {
+      const { projectMilestoneCreate: result } = await request(QUERIES.createMilestone, { input })
+      if (!result?.success || !result.projectMilestone) throw new LinearError("api", "Linear did not create the milestone.")
+      return toMilestone(result.projectMilestone)
+    },
+
+    async updateMilestone(id: string, input: MilestonePatch) {
+      const { projectMilestoneUpdate: result } = await request(QUERIES.updateMilestone, { id, input })
+      if (!result?.success || !result.projectMilestone) throw new LinearError("api", "Linear did not save the milestone.")
+      return toMilestone(result.projectMilestone)
+    },
+
+    async deleteMilestone(id: string) {
+      const { projectMilestoneDelete } = await request(QUERIES.deleteMilestone, { id })
+      if (!projectMilestoneDelete?.success) throw new LinearError("api", "Linear did not delete the milestone.")
     },
 
     /** Open tasks and recently finished ones, or with `since` only what changed. */
@@ -324,6 +446,17 @@ export function createLinear(send: Send) {
     async issue(id: string) {
       const { issue } = await request(QUERIES.issue, { id })
       return { issue: toIssue(issue), description: (issue.description ?? "") as string }
+    },
+
+    async create(input: NewIssue) {
+      const { issueCreate } = await request(QUERIES.create, { input })
+      if (!issueCreate?.success || !issueCreate.issue) throw new LinearError("api", "Linear did not create the task.")
+      return toIssue(issueCreate.issue)
+    },
+
+    async delete(id: string) {
+      const { issueDelete } = await request(QUERIES.delete, { id })
+      if (!issueDelete?.success) throw new LinearError("api", "Linear did not delete the task.")
     },
 
     async update(id: string, input: IssuePatch) {

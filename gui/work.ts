@@ -38,6 +38,15 @@ interface RawMessage {
 
 export type WorkStatus = "starting" | SessionStatus
 
+export interface RunningTask {
+  readonly issue: Issue
+  readonly status: Exclude<WorkStatus, "idle" | "error">
+}
+
+const sessionStatus = (session: Session | null) => session?.status ?? (session?.busy ? "busy" : null)
+const isActive = (status: WorkStatus | null) =>
+  status === "starting" || status === "busy" || status === "waiting-permission" || status === "waiting-question"
+
 export interface WorkDeps {
   readonly workspace: Workspace
   readonly openCode: OpenCode
@@ -64,7 +73,8 @@ export function createWork(ctx: WindowContext, deps: WorkDeps) {
   /** Task to session. */
   const assignments = Store.Value<Record<string, Assignment>>("sessions", {})
   const changed = ctx.CreateSignal<[]>()
-  const starting = new Set<string>()
+  /** Task to the new session, or null until it can be opened. */
+  const starting = new Map<string, string | null>()
   /** Drafts opened for a task, by tab. A draft has no session until its first message is sent. */
   const drafts = new Map<string, string>()
   /** The task a draft was just asked for, until its tab is there. */
@@ -84,16 +94,31 @@ export function createWork(ctx: WindowContext, deps: WorkDeps) {
     if (starting.delete(issueId)) changed.Fire()
   }
 
+  const assignedStatus = (issueId: string, assignment: Assignment) =>
+    starting.get(issueId) === assignment.sessionId
+      ? "starting"
+      : sessionStatus(Sessions.Get(assignment.sessionId, assignment.server))
+
   const status = (issueId: string): WorkStatus | null => {
-    if (starting.has(issueId)) return "starting"
+    if (starting.get(issueId) === null) return "starting"
     const assignment = assignments.Get()[issueId]
-    if (!assignment) return null
-    return Sessions.Get(assignment.sessionId, assignment.server)?.status ?? null
+    return assignment ? assignedStatus(issueId, assignment) : null
   }
 
-  const isRunning = (issueId: string) => {
-    const now = status(issueId)
-    return now === "starting" || now === "busy" || now === "waiting-permission" || now === "waiting-question"
+  const isRunning = (issueId: string) => isActive(status(issueId))
+
+  /** Only sessions that can be opened, on tasks from enabled teams. */
+  const running = () => {
+    const assigned = assignments.Get()
+    const tasks: RunningTask[] = []
+    for (const issue of workspace.issues()) {
+      const assignment = assigned[issue.id]
+      if (!assignment) continue
+      // While replacing a session, the previous assignment may still be on file.
+      const now = assignedStatus(issue.id, assignment)
+      if (isActive(now)) tasks.push({ issue, status: now })
+    }
+    return tasks
   }
 
   /** Takes a task to In Progress, unless it already is in a status of that kind. Tells the status it has then. */
@@ -223,7 +248,7 @@ export function createWork(ctx: WindowContext, deps: WorkDeps) {
       })
       if (!isSure || starting.has(id)) return
     }
-    starting.add(id)
+    starting.set(id, null)
     changed.Fire()
     const server = project.serverKey
     let created: string | null = null
@@ -242,6 +267,7 @@ export function createWork(ctx: WindowContext, deps: WorkDeps) {
       created = session.data.id
       await openCode.request("POST", `/api/session/${created}/prompt`, server, { body: { text } })
       const { key, name, maker } = model
+      starting.set(id, created)
       assign(id, {
         server,
         sessionId: created,
@@ -256,8 +282,11 @@ export function createWork(ctx: WindowContext, deps: WorkDeps) {
         actions: [{ label: I18n.T("work.open"), run: () => open(id) }],
       })
       // The app hears of the session's first step a moment later.
-      task.delay(START_SECONDS, () => stopStarting(id))
-      if (Sessions.Get(created, server)?.busy) stopStarting(id)
+      task.delay(START_SECONDS, () => {
+        if (starting.get(id) === created) stopStarting(id)
+      })
+      const current = sessionStatus(Sessions.Get(created, server))
+      if (current && current !== "idle") stopStarting(id)
     } catch (error) {
       stopStarting(id)
       Toast.Error(I18n.T("work.failed", { task: issue.identifier }), messageOf(error))
@@ -361,13 +390,17 @@ export function createWork(ctx: WindowContext, deps: WorkDeps) {
       if (entry) void moveToDone(entry[0])
     })
 
-  const seen = new Map<string, SessionStatus | undefined>()
+  const seen = new Map<string, SessionStatus | null>()
   Sessions.Changed.Connect((session) => {
-    if (seen.has(session.id) && seen.get(session.id) === session.status) return
-    const entry = Object.entries(assignments.Get()).find(([, { sessionId }]) => sessionId === session.id)
+    const key = `${session.serverId}/${session.id}`
+    const now = sessionStatus(session)
+    if (seen.get(key) === now) return
+    const entry = Object.entries(assignments.Get()).find(
+      ([, { sessionId, server }]) => sessionId === session.id && server === session.serverId,
+    )
     if (!entry) return
-    seen.set(session.id, session.status)
-    if (session.busy) starting.delete(entry[0])
+    seen.set(key, now)
+    if (starting.get(entry[0]) === session.id && now && now !== "idle") starting.delete(entry[0])
     changed.Fire()
   })
 
@@ -376,6 +409,7 @@ export function createWork(ctx: WindowContext, deps: WorkDeps) {
     draft,
     open,
     status,
+    running,
     catchUp: () => void task.spawn(catchUp),
     version: () => `${changed.Version()}:${assignments.Version()}`,
     isAssigned: (issueId: string) => assignments.Get()[issueId] !== undefined,

@@ -54,6 +54,7 @@ const issue = (id: string, fields: Partial<Issue> = {}): Issue => ({
   stateId: "todo",
   teamId: "a",
   projectId: null,
+  projectMilestoneId: null,
   assigneeId: null,
   labelIds: [],
   ...fields,
@@ -180,7 +181,8 @@ describe("labels", () => {
 
 test("lists projects under each team, and finished ones only while picked", () => {
   const team = (id: string) => ({ id, name: id.toUpperCase() }) as Team
-  const project = (id: string, status: string, teamIds: string[]) => ({ id, name: id, color: "", status, teamIds })
+  const project = (id: string, status: string, teamIds: string[]) =>
+    ({ id, name: id, description: "", color: "", status, teamIds, teamsComplete: true })
   const projects = [project("one", "started", ["b", "a"]), project("old", "completed", ["a"])]
   const names = (picked?: string) =>
     projectsByTeam(projects, [team("b"), team("a")], picked).map(

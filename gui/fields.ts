@@ -139,6 +139,31 @@ export function createFields(ctx: WindowContext, workspace: Workspace, picker: P
       })
     },
 
+    milestone(issue: Issue, anchor: string) {
+      if (!issue.projectId) return
+      const milestones = workspace.milestonesFor(issue.projectId)
+      picker.open({
+        anchor,
+        placeholder: I18n.T("pick.milestone"),
+        selected: [issue.projectMilestoneId ?? NONE],
+        sections: [{
+          choices: [
+            none(I18n.T("value.noMilestone")),
+            ...milestones.map(({ id, name, targetDate }) => ({
+              id,
+              label: name,
+              ...(targetDate ? { detail: dayText(targetDate) } : {}),
+            })),
+          ],
+        }],
+        onPick: (id) => {
+          if (workspace.issue(issue.id)?.projectId !== issue.projectId) return
+          const projectMilestoneId = id === NONE ? null : id
+          if (projectMilestoneId !== issue.projectMilestoneId) void workspace.update(issue.id, { projectMilestoneId })
+        },
+      })
+    },
+
     hasEstimates: (issue: Issue) => estimateValues(workspace.team(issue.teamId)).length > 0,
     estimateText: (issue: Issue) =>
       issue.estimate === null

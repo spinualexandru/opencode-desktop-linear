@@ -1,14 +1,17 @@
 import ui from "@opencode/ui"
 import { problem, projectMark } from "./bits"
 import { API_KEY_PAGE } from "./linear"
+import { linkProjects } from "./links"
+import { createMilestones } from "./milestones"
+import type { Navigation } from "./navigation"
 import type { OpenCode, OpenCodeProject } from "./opencode"
 import type { Picker } from "./picker"
+import { createProjects } from "./projects"
 import { timeAgo } from "./screen"
-import { projectsByTeam } from "./tasks"
 import type { Workspace } from "./workspace"
 
 const NONE = "none"
-const TABS = ["settings", "projects", "teams"] as const
+const TABS = ["settings", "projects", "milestones", "links", "teams"] as const
 type Tab = (typeof TABS)[number]
 
 export interface SettingsDeps {
@@ -17,15 +20,17 @@ export interface SettingsDeps {
   readonly picker: Picker
   readonly links: StoreValue<Record<string, string>>
   readonly hiddenTeams: StoreValue<string[]>
+  readonly navigation: Navigation
 }
 
-// Settings > Linear. The app's own pages with several parts, such as Extensions, have tabs too. Projects and Teams are
-// there once a workspace is connected.
+// Settings > Linear. Workspace tabs appear once connected.
 export function createSettings(ctx: WindowContext, deps: SettingsDeps) {
   const Dialog = ctx.GetService("Dialog")
   const I18n = ctx.GetService("I18n")
   const System = ctx.GetService("System")
   const { workspace, openCode, picker, links, hiddenTeams } = deps
+  const projectList = createProjects(ctx, workspace, deps.navigation)
+  const milestoneList = createMilestones(ctx, workspace, deps.navigation)
 
   const changed = ctx.CreateSignal<[]>()
   const key = ctx.CreateEditor()
@@ -102,10 +107,11 @@ export function createSettings(ctx: WindowContext, deps: SettingsDeps) {
     }
 
     const error = workspace.syncError()
-    const { teams, projects, labels } = workspace.catalog()
+    const { teams, projects, milestones, labels } = workspace.catalog()
     const counts = I18n.List([
       I18n.T("count.tasks", { count: workspace.issues().length }),
       I18n.T("count.projects", { count: projects.length }),
+      I18n.T("count.milestones", { count: milestones.length }),
       I18n.T("count.teams", { count: teams.length }),
       I18n.T("count.labels", { count: labels.filter((label) => !label.isGroup).length }),
     ])
@@ -154,15 +160,29 @@ export function createSettings(ctx: WindowContext, deps: SettingsDeps) {
   }
 
   const pickProject = (project: OpenCodeProject, anchor: string) => {
-    const { projects, teams } = workspace.catalog()
     const linked = links.Get()[project.key]
+    const { suggested, others } = linkProjects(project, workspace.catalog(), linked)
+    const setLink = (id: string) => {
+      if (id !== NONE && !workspace.project(id)) return
+      const { [project.key]: _, ...remaining } = links.Get()
+      links.Set(id === NONE ? remaining : { ...remaining, [project.key]: id })
+    }
     picker.open({
       anchor,
       placeholder: I18n.T("pick.project"),
       selected: [linked ?? NONE],
+      focusFirst: suggested.length > 0,
       sections: [
+        {
+          choices: suggested.map(({ project: item, teams }) => ({
+            id: item.id,
+            label: `${item.name} · ${I18n.List(teams)}`,
+            detail: I18n.T("projects.suggested"),
+            icon: () => projectMark(item),
+          })),
+        },
         { choices: [{ id: NONE, label: I18n.T("projects.unlinked"), icon: () => projectMark(undefined) }] },
-        ...projectsByTeam(projects, teams, linked).map((entry) => ({
+        ...others.map((entry) => ({
           title: entry.team.name,
           choices: entry.projects.map((item) => ({
             id: item.id,
@@ -171,14 +191,12 @@ export function createSettings(ctx: WindowContext, deps: SettingsDeps) {
           })),
         })),
       ],
-      onPick: (id) => {
-        const { [project.key]: _, ...others } = links.Get()
-        links.Set(id === NONE ? others : { ...others, [project.key]: id })
-      },
+      onPick: setLink,
+      onCreate: (name) => projectList.createForLink({ name, anchor, onCreated: setLink }),
     })
   }
 
-  const renderProjects = () => {
+  const renderLinks = () => {
     const projects = openCode.projects()
     const intro = ui.text(I18n.T("projects.description"), { color: "text-weak", wrap: true, w: "full" })
     if (projects.length === 0)
@@ -268,6 +286,13 @@ export function createSettings(ctx: WindowContext, deps: SettingsDeps) {
     ]
   }
 
+  const pages = {
+    projects: projectList.render,
+    milestones: milestoneList.render,
+    links: renderLinks,
+    teams: renderTeams,
+    settings: renderConnection,
+  }
   return (view: View) => {
     const memo = [
       changed.Version(),
@@ -275,7 +300,10 @@ export function createSettings(ctx: WindowContext, deps: SettingsDeps) {
       openCode.changed.Version(),
       links.Version(),
       hiddenTeams.Version(),
+      deps.navigation.hidden.Version(),
       key.Version(),
+      projectList.version(),
+      milestoneList.version(),
     ].join(":")
 
     return view.Memo("linear-settings", memo, () => {
@@ -293,12 +321,12 @@ export function createSettings(ctx: WindowContext, deps: SettingsDeps) {
             })),
             onChange: view.Handler((event) => {
               tab = TABS.find((id) => id === event.value) ?? "settings"
-              if (tab === "projects") openCode.refresh()
+              if (tab === "links") openCode.refresh()
               changed.Fire()
             }),
           }),
         ]),
-        ...(current === "projects" ? renderProjects() : current === "teams" ? renderTeams() : renderConnection()),
+        ...pages[current](),
       ])
     })
   }

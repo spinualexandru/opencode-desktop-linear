@@ -21,6 +21,12 @@ name = "links"
 name = "hidden-teams"
 
 [[stores]]
+name = "sidebar-hidden"
+
+[[stores]]
+name = "sidebar-expanded"
+
+[[stores]]
 name = "pinned"
 
 [[stores]]

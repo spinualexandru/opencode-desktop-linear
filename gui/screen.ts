@@ -5,6 +5,9 @@ import { createDetail } from "./detail"
 import { createFields } from "./fields"
 import { createList } from "./list"
 import type { TaskViewDeps } from "./list"
+import { scopeLabel } from "./navigation"
+import type { Navigation } from "./navigation"
+import { createNewTask } from "./new-task"
 import type { OpenCode } from "./opencode"
 import { createPicker } from "./picker"
 import type { Picker } from "./picker"
@@ -27,6 +30,7 @@ export interface ScreenDeps {
   readonly links: StoreValue<Record<string, string>>
   readonly activity: StoreValue<Record<string, number>>
   readonly openSettings: () => void
+  readonly navigation: Navigation
 }
 
 const toggled = (items: readonly string[], item: string) =>
@@ -47,11 +51,11 @@ export function createScreen(ctx: WindowContext, deps: ScreenDeps) {
   const Menu = ctx.GetService("Menu")
   const Store = ctx.GetService("Store")
   const System = ctx.GetService("System")
-  const { workspace, openCode, work, links, activity } = deps
+  const { workspace, openCode, work, links, activity, navigation } = deps
 
   const mode = Store.Value<"list" | "board">("view", "list")
   const rules = Store.Value<SortRule[]>("sort", [])
-  const pinned = Store.Value<string[]>("pinned", [])
+  const { pinned } = navigation
   const collapsed = Store.Value<string[]>("collapsed", [])
   const onlyMine = Store.Value("only-mine", false)
   const showDone = Store.Value("show-done", true)
@@ -60,6 +64,15 @@ export function createScreen(ctx: WindowContext, deps: ScreenDeps) {
   const sort = createSort(ctx, rules)
   const fields = createFields(ctx, workspace, deps.picker)
   const detail = createDetail(ctx, { workspace, fields, work })
+  const newTask = createNewTask(ctx, workspace, detail.open)
+
+  // Open the chosen group without changing the saved folds in all Tasks.
+  let scopedCollapsed = false
+  const foldChanged = ctx.CreateSignal<[]>()
+  navigation.changed.Connect(() => {
+    scopedCollapsed = false
+    detail.close()
+  })
 
   const viewDeps: TaskViewDeps = {
     workspace,
@@ -67,9 +80,13 @@ export function createScreen(ctx: WindowContext, deps: ScreenDeps) {
     work,
     open: detail.open,
     isPinned: (group) => pinned.Get().includes(group),
-    togglePin: (group) => pinned.Set(toggled(pinned.Get(), group)),
-    isCollapsed: (group) => collapsed.Get().includes(group),
-    toggleCollapsed: (group) => collapsed.Set(toggled(collapsed.Get(), group)),
+    togglePin: navigation.togglePin,
+    isCollapsed: (group) => navigation.scope() ? scopedCollapsed : collapsed.Get().includes(group),
+    toggleCollapsed: (group) => {
+      if (!navigation.scope()) return collapsed.Set(toggled(collapsed.Get(), group))
+      scopedCollapsed = !scopedCollapsed
+      foldChanged.Fire()
+    },
     linked: (group) =>
       openCode
         .projects()
@@ -88,6 +105,8 @@ export function createScreen(ctx: WindowContext, deps: ScreenDeps) {
       rules.Version(),
       pinned.Version(),
       collapsed.Version(),
+      navigation.changed.Version(),
+      foldChanged.Version(),
       onlyMine.Version(),
       showDone.Version(),
       work.version(),
@@ -101,8 +120,11 @@ export function createScreen(ctx: WindowContext, deps: ScreenDeps) {
     const me = status.tag === "connected" ? status.viewer.id : ""
     const text = filter.Text().trim().toLowerCase()
     const all = workspace.issues()
+    const scope = navigation.scope()
     const visible = all.filter(
       (issue) =>
+        (!scope || issue.projectId === scope.project.id) &&
+        (!scope?.milestone || issue.projectMilestoneId === scope.milestone.id) &&
         (!onlyMine.Get() || issue.assigneeId === me) &&
         (showDone.Get() || !isDone(workspace.state(issue.stateId))) &&
         (!text || issue.title.toLowerCase().includes(text) || issue.identifier.toLowerCase().includes(text)),
@@ -129,7 +151,28 @@ export function createScreen(ctx: WindowContext, deps: ScreenDeps) {
 
   const renderToolbar = (view: View) => {
     const syncing = workspace.isSyncing()
+    const hasTeams = workspace.visibleTeams().length > 0
+    const scope = navigation.scope()
     return ui.row({ key: "toolbar", w: "full", px: 12, py: 8, gap: 6, align: "center", wrap: true }, [
+      ...(scope
+        ? [
+            ui.row(
+              {
+                key: "clear-scope",
+                role: "button",
+                label: I18n.T("filter.clearScope", { name: scopeLabel(scope) }),
+                help: I18n.T("filter.clearScope", { name: scopeLabel(scope) }),
+                h: 28, maxW: 220, gap: 6, px: 8, radius: 6, align: "center",
+                fill: "surface-1", hover: "surface-hover", focusable: true,
+                onPress: () => navigation.select(),
+              },
+              [
+                ui.text(scopeLabel(scope), { truncate: true, shrink: true, color: "text-strong" }),
+                ui.icon("close-small", { size: 14, color: "icon-weak" }),
+              ],
+            ),
+          ]
+        : []),
       ui.field({
         key: "search",
         editor: filter,
@@ -156,6 +199,14 @@ export function createScreen(ctx: WindowContext, deps: ScreenDeps) {
         onPress: view.Handler(() => sort.toggle("sort")),
       }),
       ui.spacer(),
+      ui.button({
+        key: "new-task",
+        text: I18n.T("new.title"),
+        icon: "plus-small",
+        disabled: !hasTeams,
+        ...(!hasTeams ? { help: I18n.T("new.noTeams") } : {}),
+        onPress: view.Handler(() => newTask(navigation.scope())),
+      }),
       ui.iconButton({
         key: "sync",
         icon: "refresh",

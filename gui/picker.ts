@@ -23,10 +23,14 @@ export interface PickRequest {
   readonly placeholder: string
   readonly sections: readonly Section[]
   readonly selected: readonly string[]
+  /** Show the top choices on open even when the current selection is further down. */
+  readonly focusFirst?: boolean
   /** A list of several stays open, and shows the selection this returns. */
   readonly onPick: (id: string) => readonly string[] | void
   /** A choice made of what was typed, such as a date. */
   readonly typed?: (text: string) => Choice | null
+  /** Offer creation only for a nonempty search with no matches. */
+  readonly onCreate?: (text: string) => void
 }
 
 type Row = { readonly kind: "title"; readonly title: string } | { readonly kind: "choice"; readonly choice: Choice }
@@ -87,8 +91,17 @@ export function createPicker(ctx: WindowContext) {
     active = move(rowsOf(request), active, key === "ArrowDown" ? 1 : -1)
     changed.Fire()
   })
+  const create = (current: PickRequest) => {
+    const text = filter.Text().trim()
+    if (!text || !current.onCreate || request !== current) return
+    Popover.Close()
+    current.onCreate(text)
+  }
   filter.Submitted.Connect(() => {
-    const row = request && rowsOf(request)[active]
+    if (!request) return
+    const rows = rowsOf(request)
+    if (!rows.length) return create(request)
+    const row = rows[active]
     if (row?.kind === "choice") pick(row.choice)
   })
 
@@ -141,7 +154,14 @@ export function createPicker(ctx: WindowContext) {
             keys: ["ArrowUp", "ArrowDown", "Escape"],
             w: "full",
           }),
-          rows.length === 0
+          rows.length === 0 && current.onCreate && filter.Text().trim()
+            ? ui.button({
+                key: "picker-create",
+                text: I18n.T("picker.create"),
+                icon: "plus-small",
+                onPress: () => create(current),
+              })
+            : rows.length === 0
             ? ui.text(I18n.T("picker.none"), { color: "text-weaker", px: 8, py: 6 })
             : ui.virtualList({
                 key: "picker-rows",
@@ -165,7 +185,7 @@ export function createPicker(ctx: WindowContext) {
       filter.SetText("")
       const rows = rowsOf(next)
       const at = rows.findIndex((row) => row.kind === "choice" && selected.includes(row.choice.id))
-      active = at >= 0 ? at : move(rows, -1, 1)
+      active = next.focusFirst || at < 0 ? move(rows, -1, 1) : at
       changed.Fire()
       Popover.Open({ id: POPOVER, anchorKey: next.anchor, triggerKey: next.anchor, gap: 4 })
       task.defer(() => filter.Focus())

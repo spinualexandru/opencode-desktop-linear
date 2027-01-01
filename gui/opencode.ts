@@ -49,7 +49,7 @@ export class ServerError extends Error {
   }
 }
 
-const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+export const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 
 // OpenCode's own projects, and how much each one is used.
 export function createOpenCode(ctx: WindowContext, activity: StoreValue<Record<string, number>>) {

@@ -3,7 +3,10 @@
 Your [Linear](https://linear.app) tasks inside OpenCode Desktop, as a list or a board, grouped by project.
 
 - **Tasks** in the sidebar shows every task, grouped by project. The projects you work on most come first.
-- Drag a card to another status on the board, or change status, priority, assignee, labels, project, estimate, due date, title and description in place.
+- Expand **Projects** or **Milestones** to filter the list or board, even for projects without tasks. Click **Tasks** or the filter’s × to clear the selection. **New task** fills in the selection and the first compatible team by name.
+- In **Projects**, click the chevron beside a project to see its active task sessions. Click a ticket to open its session. A warning marks requests for permission or an answer, even when the project is collapsed. Finished and stopped sessions disappear.
+- Hover over a sidebar item to pin or hide it. Project pins also apply to Tasks. Restore a hidden item with the eye icon in **Settings > Linear > Projects** or **Milestones**. Hiding an item only removes its sidebar shortcut.
+- Drag a card to another status on the board, or change status, priority, assignee, labels, project, milestone, estimate, due date, title and description in place.
 - Assign a task to a model and it starts working on it, in the OpenCode project you linked. Or start a session yourself, with the task typed in.
 - Sort by one field or several, pin projects to the top, search, and filter to your own tasks.
 
@@ -20,11 +23,19 @@ Then turn it on in **Settings > Extensions > Plugins**.
 ## Set up
 
 1. Open **Settings > Linear** and paste a personal API key with read and write access. Linear makes one under [Security & access](https://linear.app/settings/account/security).
-2. In **Projects**, link each OpenCode project to a Linear project.
+2. In **Links**, link each OpenCode project to a Linear project. The dropdown marks matches to the project or folder name as **Suggested**. If your search has no matches, choose **Create new** to use the search text as the project name. **Create and link** returns you to the same row with the new project selected.
 3. In **Teams**, turn off the teams you do not want to see.
+
+## Manage Linear projects
+
+In **Settings > Linear > Projects**, choose **New project** or **Edit** to set a name, optional summary and one or more teams. If the team list is incomplete, edit membership in Linear. The trash icon asks before moving a project to Linear’s trash and removing its OpenCode links. Local folders and sessions stay in place.
+
+In **Settings > Linear > Milestones**, pick a project to create or edit its milestones. Each has a name, optional Markdown description and optional target date. You can clear the date; Linear only accepts a replacement for an existing description. Confirming deletion permanently removes the milestone and keeps its tasks in the project.
 
 ## Work on a task
 
+- **New task** on the list or board creates a task in Linear. Choose a team, enter a title, and optionally add a project, milestone and description. Changing a task’s project clears its milestone.
+- The trash icon on an open task asks before moving it and its accessible, unarchived subtasks to Linear's trash. This leaves OpenCode sessions running.
 - **Model**, on an open task or as the icon on a row or card, opens a model selector like the one in the prompt box. Picking a model creates a session with the task's title, description and fields, and starts it right away. The line at the bottom says in which project, and changes it.
 - Left and right change the effort. An effort goes for every model in the list that has it, because a pick starts work.
 - A running task shows a spinner, and a warning when the session needs you. Press it to open or stop the session, or to give the task to another model.
@@ -54,9 +65,11 @@ opencode-desktop --plugin-dir ./gui --plugin-hot
 
 | File | What it has |
 | --- | --- |
-| `gui/init.ts` | Settings page, sidebar row, title bar item, commands |
+| `gui/init.ts` | Settings page, title bar item, commands |
+| `gui/sidebar.ts`, `navigation.ts` | Sidebar sections, pins, visibility and task selection |
 | `gui/linear.ts` | Linear's API |
 | `gui/workspace.ts` | API key, local copy, syncing, changes |
+| `gui/settings.ts`, `projects.ts`, `milestones.ts` | Connection, Linear projects and milestones, links and teams |
 | `gui/opencode.ts` | OpenCode's projects and how much each is used |
 | `gui/work.ts` | Sessions for tasks: starting, following, stopping |
 | `gui/models.ts`, `model-picker.ts` | The model selector |
